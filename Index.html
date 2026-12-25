@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dicionário Mentiroso</title>
+<style>
+:root{--bg:#f6f1e7;--card:#fffdf8;--ink:#231f1a;--mut:#6d655a;--line:#ded5c4;--ac:#a63d2f;--ok:#2f6b47}
+@media (prefers-color-scheme:dark){:root{--bg:#171512;--card:#211e1a;--ink:#f0eadf;--mut:#a89f91;--line:#3a352d;--ac:#e0705f;--ok:#7cc29a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:20px 16px 48px}
+h1,h2,.w{font-family:Georgia,serif;margin:0 0 8px}h1{font-size:30px}h2{font-size:22px}.w{font-size:34px;color:var(--ac);overflow-wrap:anywhere}
+p{margin:6px 0 12px}.m{color:var(--mut);font-size:15px}
+.c{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0;overflow-wrap:anywhere}
+input,textarea,button{font:inherit;width:100%;border-radius:12px;padding:13px;margin:6px 0;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+textarea{min-height:90px}button{background:var(--ac);border-color:var(--ac);color:var(--bg);font-weight:600}
+button.s{background:transparent;color:var(--ac)}button.o{background:var(--card);color:var(--ink);text-align:left;font-weight:400;border-color:var(--line)}
+button:disabled{opacity:.45}.ok{border:2px solid var(--ok)}.e{color:var(--ac)}
+</style></head><body><main id="app"><p>Carregando…</p></main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="config.js"></script>
+<script>
+const app=document.getElementById('app'),drafts={};
+let db=null,me=null,game=null,players={},subs={},votes={},secret=null,last='',err='',busy=false,connecting=true;
+function h(t,a,...k){const e=document.createElement(t);for(const x in a||{}){if(x==='on')e.onclick=a[x];else if(x==='class')e.className=a[x];else e[x]=a[x]}for(const c of k.flat(9))if(c!=null&&c!==false)e.append(c);return e}
+const card=(...k)=>h('div',{class:'c'},k),P=t=>h('p',null,t),M=t=>h('p',{class:'m'},t),H=t=>h('h2',null,t),W=t=>h('div',{class:'w'},t);
+const btn=(t,f,c)=>h('button',{type:'button',class:c||'',on:f},t);
+function field(id,ph,area){const e=h(area?'textarea':'input',{id,placeholder:ph,maxLength:area?240:30});e.value=drafts[id]||'';e.oninput=()=>drafts[id]=e.value;return e}
+const val=id=>(drafts[id]||'').trim();
+// padroniza maiúscula e ponto final, para a escrita não denunciar o autor
+const tidy=s=>{s=s.trim().replace(/\s+/g,' ').replace(/[.;!]+$/,'');return s.charAt(0).toUpperCase()+s.slice(1)+'.'};
+function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+function makeOptions(master,sec,answers){return shuffle([{id:'t',by:'',text:tidy(sec.truth)},{id:'f',by:master,text:tidy(sec.fake)},...answers.map(([u,t])=>({id:'p'+u,by:u,text:tidy(t)}))])}
+function score(opts,vs,old){const s={...old},gain={};for(const [voter,id] of Object.entries(vs)){const o=opts.find(x=>x.id===id);if(!o)continue;const w=o.by||voter;s[w]=(s[w]||0)+1;gain[w]=(gain[w]||0)+1}return{s,gain}}
+function reveal(opts,vs,names,scores,gain){return[opts.map(o=>{const who=Object.keys(vs).filter(u=>vs[u]===o.id).map(u=>names[u]);return h('div',{class:'c'+(o.by?'':' ok')},h('b',null,o.by?'Inventada por '+names[o.by]:'✓ Verdadeira'),P(o.text),M(who.length?'Votos: '+who.join(', '):'Nenhum voto'))}),card(H('Placar'),Object.keys(names).sort((a,b)=>(scores[b]||0)-(scores[a]||0)).map(u=>P(names[u]+': '+(scores[u]||0)+(gain[u]?' (+'+gain[u]+')':''))))]}
+function masterForm(go){return[H('Você é o mestre'),M('Escolha uma palavra que ninguém conheça e confira o significado num dicionário.'),field('word','A palavra'),field('truth','Significado verdadeiro',1),field('fake','Significado falso inventado por você',1),btn('Começar rodada',()=>{if(!val('word')||!val('truth')||!val('fake'))return fail('Preencha os três campos.');const d={word:val('word'),truth:val('truth'),fake:val('fake')};go(d)})]}
+function fail(t){err=t;last='';render()}
+function clear(){for(const k in drafts)delete drafts[k]}
+async function run(f){if(busy)return;busy=true;err='';try{await f()}catch(e){err='Não consegui salvar. Confira a internet e tente de novo.'}busy=false;last='';render()}
+function show(sig,nodes){const s=sig+'|'+err;if(s===last)return;last=s;const f=document.activeElement&&document.activeElement.id;app.replaceChildren(...[h('h1',null,'Dicionário Mentiroso'),err&&h('p',{class:'e'},err),...nodes.flat(9)].filter(Boolean));if(f&&document.getElementById(f))document.getElementById(f).focus()}
+function render(){online()}
+/* ---------- online ---------- */
+const G=()=>db.doc('games/main');
+function online(){
+ if(connecting)return show('wait',[card(P('Conectando…'))]);
+ if(!db||!me)return show('off',[card(P('O modo online não conectou.'),M('Confira a internet e a configuração do Firebase, depois recarregue a página.'))]);
+ const mine=players[me];
+ if(!mine)return show('join',[card(P('Acertou a verdadeira: 1 ponto. Alguém votou na sua invenção: 1 ponto.'),H('Como te chamam?'),field('name','Seu nome'),btn('Entrar',()=>val('name')&&run(()=>db.doc('players/'+me).set({name:val('name')}))))]);
+ const g=game||{phase:'idle',round:0,scores:{}},names={};for(const u in players)names[u]=players[u].name;
+ const cur=c=>Object.entries(c).filter(([,d])=>d.round===g.round);
+ const boss=g.master===me,list=M('Na sala: '+Object.values(names).join(', '));
+ const newRound=()=>btn('Quero ser o mestre da próxima',()=>run(async()=>{clear();await G().set({...g,phase:'setup',master:me,round:g.round+1,options:[],gain:{}})}),'s');
+ const takeover=()=>!boss&&btn('O mestre sumiu? Assumir como mestre',()=>run(()=>G().set({...g,phase:'setup',master:me,round:g.round+1,options:[],gain:{}})),'s');
+ const sig=[g.round,g.phase,g.master,Object.values(names).join()];
+ if(g.phase==='idle')return show(sig,[card(list,newRound())]);
+ if(g.phase==='setup'){
+  if(!boss)return show(sig,[card(H(names[g.master]+' é o mestre'),P('Escolhendo a palavra…'),list),takeover()]);
+  return show(sig,[card(masterForm(d=>run(async()=>{await db.doc('secret/current').set({round:g.round,truth:d.truth,fake:d.fake});await G().set({...g,phase:'write',word:d.word});clear()})))])}
+ if(g.phase==='write'){
+  const got=cur(subs).filter(([u])=>u!==g.master);
+  if(boss)return show([...sig,got.length],[card(W(g.word),P('Respostas recebidas: '+got.length),M('Faltam: '+(Object.keys(names).filter(u=>u!==me&&!got.some(x=>x[0]===u)).map(u=>names[u]).join(', ')||'ninguém')),btn('Abrir votação',()=>run(async()=>{if(!secret||secret.round!==g.round)throw 1;await G().set({...g,phase:'vote',options:makeOptions(me,secret,got.map(([u,d])=>[u,d.text]))})}),got.length?'':'s'))]);
+  const sent=got.some(x=>x[0]===me);
+  return show([...sig,sent],[card(W(g.word),sent?P('Resposta enviada. Esperando o resto…'):[field('def','Invente um significado convincente',1),btn('Enviar',()=>val('def')&&run(async()=>{await db.doc('subs/'+me).set({round:g.round,text:val('def')});clear()}))]),takeover()])}
+ const vs=Object.fromEntries(cur(votes).map(([u,d])=>[u,d.choice]));
+ if(g.phase==='vote'){
+  if(boss){const n=Object.keys(vs).length;return show([...sig,n],[card(W(g.word),M('Leia em voz alta. Só revele quando todos votarem.')),g.options.map((o,i)=>card(h('b',null,(i+1)+'. '),o.text)),P('Votos: '+n),btn('Revelar',()=>run(async()=>{const r=score(g.options,vs,g.scores);await G().set({...g,phase:'reveal',scores:r.s,gain:r.gain,result:vs})}))])}
+  const v=vs[me];
+  return show([...sig,v],[card(W(g.word),P(v?'Voto registrado. Dá para trocar até o mestre revelar.':'Qual é a verdadeira?')),g.options.map((o,i)=>{const b=btn((i+1)+'. '+o.text+(o.by===me?' (sua)':''),()=>run(()=>db.doc('votes/'+me).set({round:g.round,choice:o.id})),'o'+(v===o.id?' ok':''));b.disabled=o.by===me;return b}),takeover()])}
+ show(sig,[W(g.word),reveal(g.options,g.result||{},new Proxy(names,{get:(t,k)=>t[k]||'alguém'}),g.scores,g.gain||{}),newRound(),btn('Zerar o placar',()=>run(()=>G().set({...g,scores:{},gain:{}})),'s')])
+}
+
+setTimeout(()=>{if(connecting){connecting=false;last='';render()}},12000);
+async function connect(){
+ try{firebase.initializeApp(firebaseConfig);const cred=await firebase.auth().signInAnonymously();me=cred.user.uid;db=firebase.firestore();connecting=false;
+  const bad=()=>fail('Perdi a conexão. Recarregue a página.');
+  const coll=(n,set)=>db.collection(n).onSnapshot(s=>{set(Object.fromEntries(s.docs.map(x=>[x.id,x.data()])));render()},bad);
+  coll('players',v=>players=v);coll('subs',v=>subs=v);coll('votes',v=>votes=v);
+  db.doc('games/main').onSnapshot(s=>{game=s.exists?s.data():null;render()},bad);
+  db.doc('secret/current').onSnapshot(s=>{secret=s.exists?s.data():null;render()},bad);
+  render()}catch(e){console.error(e);connecting=false;render()}
+}
+render();connect();
+</script></body></html>
