@@ -14,8 +14,12 @@ input,textarea,button{font:inherit;width:100%;border-radius:12px;padding:13px;ma
 textarea{min-height:90px}button{background:var(--ac);border-color:var(--ac);color:var(--bg);font-weight:600}
 button.s{background:transparent;color:var(--ac)}button.o{background:var(--card);color:var(--ink);text-align:left;font-weight:400;border-color:var(--line)}
 button.o.sel{background:#ffd23f;border:3px solid #b8860b;color:#1d1a14;font-weight:700}
-button:disabled{opacity:.45}.ok{border:2px solid var(--ok)}.e{color:var(--ac)}
+button:disabled{opacity:.45}
+#abre{position:fixed;top:10px;right:10px;width:48px;margin:0;padding:8px;background:var(--card);color:var(--ink);border-color:var(--line);z-index:2}
+#fundo{position:fixed;inset:0;background:#0008;z-index:3}#lado{position:absolute;top:0;right:0;bottom:0;width:min(300px,85vw);background:var(--bg);padding:20px 16px}
+h1{padding-right:52px}[hidden]{display:none!important}.ok{border:2px solid var(--ok)}.e{color:var(--ac)}
 </style></head><body><main id="app"><p>Carregando…</p></main>
+<button id="abre" type="button" aria-label="Menu" hidden>☰</button><div id="fundo" hidden><div id="lado"></div></div>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
@@ -40,6 +44,25 @@ function clear(){for(const k in drafts)delete drafts[k]}
 async function run(f){if(busy)return;busy=true;err='';try{await f()}catch(e){err='Não consegui salvar. Confira a internet e tente de novo.'}busy=false;last='';render()}
 function show(sig,nodes){const s=sig+'|'+err;if(s===last)return;last=s;const f=document.activeElement&&document.activeElement.id;app.replaceChildren(...[h('h1',null,'Dicionário Mentiroso'),err&&h('p',{class:'e'},err),...nodes.flat(9)].filter(Boolean));if(f&&document.getElementById(f))document.getElementById(f).focus()}
 function render(){online()}
+/* ---------- menu lateral ---------- */
+const abre=document.getElementById('abre'),fundo=document.getElementById('fundo'),lado=document.getElementById('lado');
+let podeAssumir=null;
+const fecha=()=>fundo.hidden=true;
+function menu(){abre.hidden=!podeAssumir;if(!podeAssumir)fecha()}
+function itens(){lado.replaceChildren(H('Menu'),btn('O mestre sumiu? Assumir como mestre',confirma),btn('Fechar',fecha,'s'))}
+function confirma(){lado.replaceChildren(H('Tem certeza?'),P('A rodada atual será cancelada e você vira o mestre.'),btn('Sim, assumir',()=>{const f=podeAssumir;fecha();if(f)run(f)}),btn('Cancelar',fecha,'s'))}
+abre.onclick=()=>{itens();fundo.hidden=false};
+fundo.onclick=e=>{if(e.target===fundo)fecha()};
+
+/* ---------- correção de português (LanguageTool) ---------- */
+async function corrige(text){
+ try{const c=new AbortController();setTimeout(()=>c.abort(),6000);
+  const r=await fetch('https://api.languagetool.org/v2/check',{method:'POST',body:new URLSearchParams({text,language:'pt-BR'}),signal:c.signal});
+  const {matches}=await r.json();let out=text,limite=text.length;
+  for(const m of [...matches].sort((a,b)=>b.offset-a.offset)){const v=m.replacements[0];if(!v||m.rule?.issueType==='style'||m.offset+m.length>limite)continue;out=out.slice(0,m.offset)+v.value+out.slice(m.offset+m.length);limite=m.offset}
+  return out}catch(e){return text}
+}
+
 /* ---------- online ---------- */
 const G=()=>db.doc('games/main');
 function online(){
@@ -51,26 +74,30 @@ function online(){
  const cur=c=>Object.entries(c).filter(([,d])=>d.round===g.round);
  const boss=g.master===me,list=M('Na sala: '+Object.values(names).join(', '));
  const newRound=()=>btn('Quero ser o mestre da próxima',()=>run(async()=>{clear();await G().set({...g,phase:'setup',master:me,round:g.round+1,options:[],gain:{}})}),'s');
- const takeover=()=>!boss&&btn('O mestre sumiu? Assumir como mestre',()=>run(()=>G().set({...g,phase:'setup',master:me,round:g.round+1,options:[],gain:{}})),'s');
  const sig=[g.round,g.phase,g.master,Object.values(names).join()];
+ podeAssumir=!boss&&['setup','write','read','vote'].includes(g.phase)?()=>G().set({...g,phase:'setup',master:me,round:g.round+1,options:[],gain:{}}):null;
+ menu();
  if(g.phase==='idle')return show(sig,[card(list,newRound())]);
  if(g.phase==='setup'){
-  if(!boss)return show(sig,[card(H(names[g.master]+' é o mestre'),P('Escolhendo a palavra…'),list),takeover()]);
+  if(!boss)return show(sig,[card(H(names[g.master]+' é o mestre'),P('Escolhendo a palavra…'),list)]);
   return show(sig,[card(masterForm(word=>run(async()=>{await G().set({...g,phase:'write',word});clear()})))])}
  if(g.phase==='write'){
   const got=cur(subs).filter(([u])=>u!==g.master);
   if(boss){
    const miss=Object.keys(names).filter(u=>u!==me&&!got.some(x=>x[0]===u)).map(u=>names[u]).join(', ')||'ninguém';
-   show(sig,[card(W(g.word),field('truth','Significado verdadeiro',1),field('fake','Significado falso inventado por você',1)),card(h('p',{id:'status'}),btn('Abrir votação',()=>{if(!val('truth')||!val('fake'))return fail('Escreva o significado verdadeiro e o falso.');const sec={truth:val('truth'),fake:val('fake')},answers=Object.entries(subs).filter(([u,d])=>d.round===g.round&&u!==me).map(([u,d])=>[u,d.text]);run(async()=>{await G().set({...g,phase:'vote',options:makeOptions(me,sec,answers)});clear()})}))]);
+   show(sig,[card(W(g.word),field('truth','Significado verdadeiro',1),field('fake','Significado falso inventado por você',1)),card(h('p',{id:'status'}),btn('Terminei, quero ler',()=>{if(!val('truth')||!val('fake'))return fail('Escreva o significado verdadeiro e o falso.');const sec={truth:val('truth'),fake:val('fake')},answers=Object.entries(subs).filter(([u,d])=>d.round===g.round&&u!==me).map(([u,d])=>[u,d.text]);run(async()=>{document.getElementById('status').textContent='Corrigindo o português…';sec.truth=await corrige(tidy(sec.truth));sec.fake=await corrige(tidy(sec.fake));for(const x of answers)x[1]=await corrige(tidy(x[1]));await G().set({...g,phase:'read',options:makeOptions(me,sec,answers)});clear()})}))]);
    // atualiza só o contador, para não fechar o teclado do mestre
    document.getElementById('status').textContent='Respostas recebidas: '+got.length+'. Faltam: '+miss;return}
   const sent=got.some(x=>x[0]===me);
-  return show([...sig,sent],[card(W(g.word),sent?P('Resposta enviada. Esperando o resto…'):[field('def','Invente um significado convincente',1),btn('Enviar',()=>val('def')&&run(async()=>{await db.doc('subs/'+me).set({round:g.round,text:val('def')});clear()}))]),takeover()])}
+  return show([...sig,sent],[card(W(g.word),sent?P('Resposta enviada. Esperando o resto…'):[field('def','Invente um significado convincente',1),btn('Enviar',()=>val('def')&&run(async()=>{await db.doc('subs/'+me).set({round:g.round,text:val('def')});clear()}))])])}
  const vs=Object.fromEntries(cur(votes).map(([u,d])=>[u,d.choice]));
+ if(g.phase==='read'){
+  if(boss)return show(sig,[card(W(g.word),M('Só você está vendo. Leia em voz alta.')),g.options.map((o,i)=>card(h('b',null,(i+1)+'. '),o.text)),btn('Revelar para todos',()=>run(()=>G().set({...g,phase:'vote'})))]);
+  return show(sig,[card(W(g.word),P(names[g.master]+' está lendo as definições…'))])}
  if(g.phase==='vote'){
-  if(boss){const n=Object.keys(vs).length;return show([...sig,n],[card(W(g.word),M('Leia em voz alta. Só revele quando todos votarem.')),g.options.map((o,i)=>card(h('b',null,(i+1)+'. '),o.text)),P('Votos: '+n),btn('Revelar',()=>run(async()=>{const r=score(g.options,vs,g.scores);await G().set({...g,phase:'reveal',scores:r.s,gain:r.gain,result:vs})}))])}
+  if(boss){const n=Object.keys(vs).length;return show([...sig,n],[card(W(g.word),M('Só revele a resposta quando todos votarem.')),g.options.map((o,i)=>card(h('b',null,(i+1)+'. '),o.text)),P('Votos: '+n),btn('Revelar resultado',()=>run(async()=>{const r=score(g.options,vs,g.scores);await G().set({...g,phase:'reveal',scores:r.s,gain:r.gain,result:vs})}))])}
   const v=vs[me];
-  return show([...sig,v],[card(W(g.word),P(v?'Voto registrado. Dá para trocar até o mestre revelar.':'Qual é a verdadeira?')),g.options.map((o,i)=>{const b=btn((v===o.id?'✓ SEU VOTO: ':'')+(i+1)+'. '+o.text+(o.by===me?' (sua)':''),()=>run(()=>db.doc('votes/'+me).set({round:g.round,choice:o.id})),'o'+(v===o.id?' sel':''));b.disabled=o.by===me;return b}),takeover()])}
+  return show([...sig,v],[card(W(g.word),P(v?'Voto registrado. Dá para trocar até o mestre revelar.':'Qual é a verdadeira?')),g.options.map((o,i)=>{const b=btn((v===o.id?'✓ SEU VOTO: ':'')+(i+1)+'. '+o.text+(o.by===me?' (sua)':''),()=>run(()=>db.doc('votes/'+me).set({round:g.round,choice:o.id})),'o'+(v===o.id?' sel':''));b.disabled=o.by===me;return b})])}
  show(sig,[W(g.word),reveal(g.options,g.result||{},new Proxy(names,{get:(t,k)=>t[k]||'alguém'}),g.scores,g.gain||{}),newRound(),btn('Zerar o placar',()=>run(()=>G().set({...g,scores:{},gain:{}})),'s')])
 }
 
