@@ -46,11 +46,15 @@ function show(sig,nodes){const s=sig+'|'+err;if(s===last)return;last=s;const f=d
 function render(){online()}
 /* ---------- menu lateral ---------- */
 const abre=document.getElementById('abre'),fundo=document.getElementById('fundo'),lado=document.getElementById('lado');
-let podeAssumir=null;
+let podeAssumir=null,recomecar=null;
 const fecha=()=>fundo.hidden=true;
-function menu(){abre.hidden=!podeAssumir;if(!podeAssumir)fecha()}
-function itens(){lado.replaceChildren(H('Menu'),btn('O mestre sumiu? Assumir como mestre',confirma),btn('Fechar',fecha,'s'))}
-function confirma(){lado.replaceChildren(H('Tem certeza?'),P('A rodada atual será cancelada e você vira o mestre.'),btn('Sim, assumir',()=>{const f=podeAssumir;fecha();if(f)run(f)}),btn('Cancelar',fecha,'s'))}
+function menu(){abre.hidden=!podeAssumir&&!recomecar;if(abre.hidden)fecha()}
+function itens(){lado.replaceChildren(...[H('Menu'),recomecar&&btn('Recomeçar',opcoes),podeAssumir&&btn('O mestre sumiu? Assumir como mestre',()=>confirma('A rodada atual será cancelada e você vira o mestre.','Sim, assumir',()=>podeAssumir)),btn('Fechar',fecha,'s')].filter(Boolean))}
+function opcoes(){lado.replaceChildren(H('Recomeçar o quê?'),
+ btn('Só a rodada (mantém os pontos)',()=>confirma('A rodada atual será cancelada. Os pontos ficam.','Sim, recomeçar',()=>recomecar&&(()=>recomecar(false)))),
+ btn('O jogo todo (zera os pontos)',()=>confirma('O placar de todos volta a zero.','Sim, zerar tudo',()=>recomecar&&(()=>recomecar(true)))),
+ btn('Cancelar',fecha,'s'))}
+function confirma(aviso,sim,acao){lado.replaceChildren(H('Tem certeza?'),P(aviso),btn(sim,()=>{const f=acao();fecha();if(f){clear();run(f)}}),btn('Cancelar',fecha,'s'))}
 abre.onclick=()=>{itens();fundo.hidden=false};
 fundo.onclick=e=>{if(e.target===fundo)fecha()};
 
@@ -76,6 +80,7 @@ function online(){
  const newRound=()=>btn('Quero ser o mestre da próxima',()=>run(async()=>{clear();await G().set({...g,phase:'setup',master:me,round:g.round+1,options:[],gain:{}})}),'s');
  const sig=[g.round,g.phase,g.master,Object.values(names).join()];
  podeAssumir=!boss&&['setup','write','read','vote'].includes(g.phase)?()=>G().set({...g,phase:'setup',master:me,round:g.round+1,options:[],gain:{}}):null;
+ recomecar=boss?zera=>G().set({...g,phase:'setup',master:me,round:g.round+1,options:[],gain:{},scores:zera?{}:g.scores||{}}):null;
  menu();
  if(g.phase==='idle')return show(sig,[card(list,newRound())]);
  if(g.phase==='setup'){
